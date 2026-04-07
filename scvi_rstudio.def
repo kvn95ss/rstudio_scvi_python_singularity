@@ -1,0 +1,95 @@
+Bootstrap: docker
+From: nvidia/cuda:12.1.1-cudnn8-runtime-ubuntu22.04
+
+%environment
+    export DEBIAN_FRONTEND=noninteractive
+
+    # R
+    export R_VERSION=4.4.0
+    export R_MAJOR=4
+    export R_INSTALL_PATH=/opt/R/$R_VERSION
+    export PATH=$R_INSTALL_PATH/bin:$PATH
+
+    # Conda
+    export PATH=/opt/conda/bin:$PATH
+
+    # Jupyter
+    export JUPYTER_PORT=8888
+
+%runscript
+    exec "$@"
+
+%post
+    set -e
+
+    #################################
+    # SYSTEM DEPENDENCIES
+    #################################
+    apt-get update && apt-get install -y \
+        wget curl git build-essential cmake \
+        libssl-dev libcurl4-openssl-dev libxml2-dev \
+        libhdf5-dev libbz2-dev liblzma-dev \
+        libreadline-dev zlib1g-dev \
+        libpng-dev libjpeg-dev libtiff5-dev libwebp-dev \
+        libfreetype6-dev libicu-dev \
+        libx11-dev xorg-dev \
+        libgtk-3-dev libnss3 libasound-dev libgbm-dev \
+        gfortran unzip ca-certificates locales-all tzdata
+
+    ln -fs /usr/share/zoneinfo/Europe/London /etc/localtime
+    dpkg-reconfigure --frontend noninteractive tzdata
+
+    #################################
+    # INSTALL R (same as yours)
+    #################################
+    mkdir -p $R_INSTALL_PATH
+    wget -O /tmp/R-${R_VERSION}.tar.gz https://cloud.r-project.org/src/base/R-${R_MAJOR}/R-${R_VERSION}.tar.gz
+    cd /tmp
+    tar -xzf R-${R_VERSION}.tar.gz
+    cd R-${R_VERSION}
+
+    ./configure --prefix=$R_INSTALL_PATH \
+        --enable-R-shlib --with-blas --with-lapack --with-x=yes
+
+    make -j$(nproc)
+    make install
+
+    ln -s $R_INSTALL_PATH/bin/R /usr/local/bin/R
+    ln -s $R_INSTALL_PATH/bin/Rscript /usr/local/bin/Rscript
+
+    Rscript -e 'install.packages(c("xml2","tidyverse","rmarkdown","devtools","BiocManager","renv"), repos="https://cloud.r-project.org")'
+
+    #################################
+    # INSTALL MINICONDA
+    #################################
+    wget https://repo.anaconda.com/miniconda/Miniconda3-latest-Linux-x86_64.sh -O /tmp/miniconda.sh
+    bash /tmp/miniconda.sh -b -p /opt/conda
+    rm /tmp/miniconda.sh
+
+    /opt/conda/bin/conda update -y conda
+
+    #################################
+    # CREATE SCVI ENVIRONMENT
+    #################################
+    /opt/conda/bin/conda create -y -n scvi-env python=3.10
+
+    source /opt/conda/bin/activate scvi-env
+
+    # Install PyTorch with CUDA
+    pip install torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cu121
+
+    # Install scvi + ecosystem
+    pip install scvi-tools[all] scanpy anndata
+
+    #################################
+    # INSTALL JUPYTERLAB
+    #################################
+    pip install jupyterlab ipykernel
+
+    python -m ipykernel install --user --name scvi-env --display-name "Python (scvi)"
+
+    #################################
+    # CLEANUP
+    #################################
+    apt-get clean
+    rm -rf /var/lib/apt/lists/*
